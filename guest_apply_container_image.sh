@@ -163,6 +163,23 @@ cat > /etc/xdg/powermanagementprofilesrc <<'PMP_EOF'
 icon=battery-charging
 PMP_EOF
 
+# Resize the guest display to match the VM window. The SPICE client (UTM) only
+# sends window-size changes once spice-vdagent is connected; QEMU then hands
+# the new size to virtio-gpu as the preferred mode and KWin (Wayland) switches
+# to it. The stock /etc/xdg/autostart/spice-vdagent.desktop sets
+# X-GNOME-Autostart-Phase, which Plasma's systemd-xdg-autostart-generator
+# treats as "GNOME starts this" and skips, so add an entry Plasma will run.
+cat > /etc/xdg/autostart/spice-vdagent-nongnome.desktop <<'VDA_EOF'
+[Desktop Entry]
+Name=Spice vdagent (non-GNOME)
+Comment=Lets the SPICE client (e.g. UTM) resize the display and share the clipboard
+Exec=/usr/bin/spice-vdagent
+Terminal=false
+Type=Application
+NoDisplay=true
+NotShowIn=GNOME;
+VDA_EOF
+
 # Make SDDM autologin xsup instead of xdev. The kickstart writes the file
 # during stage 1 (when only xdev exists) so it still says User=xdev there —
 # this catches existing stage 1 images so we don't have to rebuild.
