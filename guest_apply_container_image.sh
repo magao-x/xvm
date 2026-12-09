@@ -22,6 +22,16 @@ set -xeo pipefail
 # host can see it. stdin stays untouched — the tar stream is on stdin.
 exec > /dev/console 2>&1
 
+# The overlay replaces /var/lib/rpm with the container's RPM database, which
+# knows nothing about the desktop install's packages (KDE, SDDM,
+# spice-vdagent, ...). Record their names now so we can re-register them after
+# the overlay (see below). Kernel packages are left out: /boot and modules are
+# excluded from the overlay, and reinstalling them would pull in a new kernel.
+desktopPackages=/run/xvm-desktop-packages.txt
+rpm -qa --qf '%{NAME}\n' \
+    | grep -v -E '^(gpg-pubkey|kernel(-.*)?)$' \
+    | sort -u > "$desktopPackages"
+
 # Flatten and overlay at /. See header for exclusion rationale.
 #
 # The host-side stream comes from `podman export` (in the container-prep CI
@@ -83,9 +93,18 @@ gpasswd -a xdev magaox-dev || true
 # by the desktop's xdev so sshd's StrictModes check passes and the directory is
 # actually usable. authorized_keys itself was excluded from the tar so the
 # kickstart's xvm_key entry stays in place.
-chown -R xdev:xdev /home/xdev
-chmod 0700 /home/xdev/.ssh
-chmod 0600 /home/xdev/.ssh/authorized_keys
+#
+# The container ships an empty /home/xsup/.ssh/authorized_keys, so copy the
+# kickstart's xvm_key entry over to let the same key log in as xsup too.
+# chown to each user's login group (`user:`), not a same-named group: xsup's
+# login group is magaox, and its home is owned xsup:magaox in the container.
+mkdir -p /home/xsup/.ssh
+cp /home/xdev/.ssh/authorized_keys /home/xsup/.ssh/authorized_keys
+for username in xdev xsup; do
+    chown -R "$username": "/home/$username"
+    chmod 0700 /home/$username/.ssh
+    chmod 0600 /home/$username/.ssh/authorized_keys
+done
 
 # The container is bootc/ostree-based and ships unit files + generators that
 # assume an ostree-managed disk layout (read-only sysroot, /ostree/deploy/,
@@ -104,6 +123,14 @@ find /etc/systemd/system /usr/lib/systemd/system /usr/lib/systemd/system-generat
 # boot because the masked service can't start (e.g. without udev, no /dev/disk/
 # by-uuid symlinks, no LVM activation, fstab times out → emergency mode).
 find /etc/systemd/system -lname /dev/null -print -delete 2>/dev/null || true
+
+# Re-register the desktop install's packages in the container's RPM database.
+# Anything the container already has is a no-op; the rest gets (re)installed
+# over the files already on disk, so `dnf update` covers the desktop again.
+# strict=0 skips names the container's repos don't offer instead of failing
+# the whole transaction.
+xargs -a "$desktopPackages" dnf install -y --setopt=strict=0 --skip-broken
+rm -f "$desktopPackages"
 
 # Refresh dynamic linker cache and SELinux labels after the overlay. We need a
 # full-tree relabel because the container's tar wrote into /usr, /var, /etc,
