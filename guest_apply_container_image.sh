@@ -106,6 +106,22 @@ for username in xdev xsup; do
     chmod 0600 /home/$username/.ssh/authorized_keys
 done
 
+# Give xdev the source checkouts (and config) so it can pull and rebuild
+# without sudo. The container leaves them mixed: the dependencies cloned in the
+# base image are root:magaox-dev and group-writable, but MagAOX's own
+# Dockerfile.{cli,gui} `ADD . /opt/MagAOX/source/MagAOX` in a later layer, which
+# lands as root:root with no group write. Normalize all of them to
+# xdev:magaox-dev, group-writable, with setgid dirs so new files keep the group.
+# (chown clears setuid bits, but nothing under these trees is meant to be
+# setuid; installed binaries live in /opt/MagAOX/bin and /usr/local/bin.)
+for tree in /opt/MagAOX/source /opt/MagAOX/config; do
+    if [[ -d $tree ]]; then
+        chown -R xdev:magaox-dev "$tree"
+        chmod -R g+w "$tree"
+        find "$tree" -type d -exec chmod g+s {} +
+    fi
+done
+
 # The container is bootc/ostree-based and ships unit files + generators that
 # assume an ostree-managed disk layout (read-only sysroot, /ostree/deploy/,
 # etc.). On our regular partitioned/LVM disk they hang `local-fs.target` on
